@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, shell } from 'electron'
 import { boot } from '../server/boot'
+import { startUpdates } from './updater'
 
 /**
  * Schola Exam Centre. The window is the invigilator's screen; the same app serves the
@@ -38,9 +39,10 @@ app.whenReady().then(async () => {
     void shell.openExternal(url)
     return { action: 'deny' }
   })
+  const writing = () => started.centre.state === 'ready' && started.centre.overview().attempts.some((a) => a.status === 'writing')
+  startUpdates(win, writing)
   win.on('close', (e) => {
-    const writing = started.centre.state === 'ready' && started.centre.overview().attempts.some((a) => a.status === 'writing')
-    if (!writing) return
+    if (!writing()) return
     const choice = dialog.showMessageBoxSync(win, {
       type: 'warning',
       buttons: ['Keep the Exam Centre open', 'Close anyway'],

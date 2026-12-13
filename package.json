@@ -32,10 +32,18 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true
-    }
+      "createDesktopShortcut": true,
+      "artifactName": "schola-exam-centre-setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://schola.com.ng/installers/"
+      }
+    ]
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "express": "^5.3.0"
   },
   "devDependencies": {

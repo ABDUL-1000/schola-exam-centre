@@ -85,7 +85,7 @@ export class Centre {
     if (this.vault.exists()) throw new Problem('This computer is already set up as an Exam Centre.')
     const pin = String(body.pin ?? '')
     if (pin.length < 6) throw new Problem('Choose an exam PIN of at least 6 characters.')
-    const serverUrl = (body.serverUrl || DEFAULT_SERVER).trim().replace(/\/+$/, '')
+    const serverUrl = (body.serverUrl || process.env.SCHOLA_SERVER_URL || DEFAULT_SERVER).trim().replace(/\/+$/, '')
     const r = await cloud.register(serverUrl, { email: String(body.email ?? '').trim(), password: String(body.password ?? ''), name: String(body.name ?? '').trim() || 'Exam Centre', ...about() })
     this.vault.create(pin, {
       serverUrl,
@@ -253,7 +253,8 @@ export class Centre {
           minutes: e.allocatedTime,
           questions: e.questions.filter((q) => q.questionType !== 'PASSAGE').length,
           state: writtenOnline || a?.status === 'submitted' ? 'done' : a ? 'writing' : d.open[e.id] ? 'open' : 'closed',
-          score: a?.status === 'submitted' && e.publishResults && e.objectiveOnly ? a.score : null,
+          // Results are never shown on the centre: students see them on the Schola web or app once released.
+          score: null,
           total: e.totalScore,
         }
       })
@@ -357,9 +358,8 @@ export class Centre {
   }
 
   private result(a: Attempt) {
-    const e = this.d.exams[a.examId]
-    const show = e.publishResults && e.objectiveOnly
-    return { submitted: true, score: show ? a.score : null, total: show ? e.totalScore : null, autoSubmitted: a.autoSubmitted }
+    // No score here: students see their results on the Schola web or app.
+    return { submitted: true, score: null, total: null, autoSubmitted: a.autoSubmitted }
   }
 
   /** Only this exam's questions, only real options, sensible text length. */

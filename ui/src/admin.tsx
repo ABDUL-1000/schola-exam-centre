@@ -72,8 +72,7 @@ function App() {
 }
 
 function Setup({ onDone }: { onDone: () => void }) {
-  const [f, setF] = useState({ email: '', password: '', name: 'Computer lab', pin: '', pin2: '', serverUrl: '' })
-  const [adv, setAdv] = useState(false)
+  const [f, setF] = useState({ email: '', password: '', name: 'Computer lab', pin: '', pin2: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value })
@@ -84,7 +83,7 @@ function Setup({ onDone }: { onDone: () => void }) {
     setBusy(true)
     setError(null)
     try {
-      await admin('/setup', { body: { email: f.email, password: f.password, name: f.name, pin: f.pin, serverUrl: f.serverUrl || undefined } })
+      await admin('/setup', { body: { email: f.email, password: f.password, name: f.name, pin: f.pin } })
       onDone()
     } catch (err) {
       setError((err as Error).message)
@@ -125,16 +124,6 @@ function Setup({ onDone }: { onDone: () => void }) {
             <input type="password" value={f.pin2} onChange={set('pin2')} minLength={6} required />
           </label>
         </div>
-        {adv ? (
-          <label>
-            Schola server
-            <input value={f.serverUrl} onChange={set('serverUrl')} placeholder="https://api.schola.com.ng/api/v1" />
-          </label>
-        ) : (
-          <button type="button" className="btn ghost small" style={{ alignSelf: 'flex-start', padding: 0 }} onClick={() => setAdv(true)}>
-            Advanced
-          </button>
-        )}
         {error && <div className="notice red">{error}</div>}
         <button className="btn big" disabled={busy}>
           {busy ? 'Signing in…' : 'Set up'}

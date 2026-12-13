@@ -427,7 +427,7 @@ function Done({ title, r, onOut }: { title: string; r: Result; onOut: () => void
             <span style={{ fontSize: 22, color: 'var(--muted)' }}> / {r.total}</span>
           </div>
         )}
-        {r.score === null && <p style={{ margin: 0 }}>Your teacher will release the results.</p>}
+        {r.score === null && <p style={{ margin: 0 }}>Your answers are saved. You'll see your result on the Schola website or app when your school releases it.</p>}
         <button className="btn big" onClick={onOut}>
           Sign out
         </button>

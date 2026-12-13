@@ -61,3 +61,12 @@ npm start                               # build and open the app
 npm run serve                           # without Electron: prints the invigilator link
 npm run dist                            # Windows installer in release/
 ```
+
+## Release and auto-update
+
+1. Bump `version` in package.json (e.g. 0.1.1). Installed centres only update to a higher version.
+2. `npm run dist`. In `release/`: `schola-exam-centre-setup-<version>.exe`, its `.blockmap` and `latest.yml`.
+3. Upload the .exe and .blockmap to `~/htdocs/schola-websites/installers/` (user `schola`), then `latest.yml` last.
+4. Update size and sha256 in schola-websites `src/constants/downloads.ts` and deploy the website.
+
+Installed centres check `https://schola.com.ng/installers/latest.yml` 30 s after opening and every 4 hours. The update downloads in the background. When nobody is writing, the invigilator is asked to restart now; otherwise it installs the next time the Exam Centre is closed. Downloaded exams and answers are kept (they live in AppData, not the program folder).
