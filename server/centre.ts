@@ -1,4 +1,5 @@
-import { randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { hostname } from 'node:os'
 import { CloudError, cloud } from './cloud'
 import type { Answer, Attempt, CentreData, PkgExam, Student } from './types'
 import { Vault, WrongPin } from './vault'
@@ -7,6 +8,11 @@ export const DEFAULT_SERVER = 'https://api.schola.com.ng/api/v1'
 /** Grace after the timer runs out before the centre submits for the student. */
 const GRACE_MS = 15_000
 const UPLOAD_BATCH = 200
+/** A lab PC counts as online if it talked to the centre in the last few minutes. */
+const LAB_PC_WINDOW_MS = 5 * 60_000
+declare const __APP_VERSION__: string
+export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'
+const about = () => ({ version: APP_VERSION, hostName: hostname().slice(0, 100) })
 
 export class Problem extends Error {
   constructor(
@@ -43,7 +49,11 @@ export class Centre {
   readonly vault: Vault<CentreData>
   /** Student sign-ins on lab PCs (token → student id). Cleared on restart: they sign in again. */
   private sessions = new Map<string, string>()
+  /** How each signed-in student is connected (kiosk app or browser). */
+  private clients = new Map<string, 'kiosk' | 'browser'>()
   private syncing: Promise<unknown> | null = null
+  /** Lab PCs seen recently (by network address), and whether they use the kiosk app. */
+  private labPcs = new Map<string, { kiosk: boolean; at: number }>()
 
   constructor(dataDir: string) {
     this.vault = new Vault<CentreData>(dataDir)
@@ -76,7 +86,7 @@ export class Centre {
     const pin = String(body.pin ?? '')
     if (pin.length < 6) throw new Problem('Choose an exam PIN of at least 6 characters.')
     const serverUrl = (body.serverUrl || DEFAULT_SERVER).trim().replace(/\/+$/, '')
-    const r = await cloud.register(serverUrl, { email: String(body.email ?? '').trim(), password: String(body.password ?? ''), name: String(body.name ?? '').trim() || 'Exam Centre' })
+    const r = await cloud.register(serverUrl, { email: String(body.email ?? '').trim(), password: String(body.password ?? ''), name: String(body.name ?? '').trim() || 'Exam Centre', ...about() })
     this.vault.create(pin, {
       serverUrl,
       centreKey: r.key,
@@ -94,6 +104,8 @@ export class Centre {
       lastSyncAt: null,
       lastSyncError: null,
     })
+    this.ensureKioskCode()
+    void this.heartbeat()
   }
 
   unlock(pin: string) {
@@ -104,6 +116,40 @@ export class Centre {
       if (e instanceof WrongPin) throw new Problem('Wrong exam PIN.', 401)
       throw e
     }
+    this.ensureKioskCode()
+    void this.heartbeat()
+  }
+
+  // ── Kiosk app on lab PCs ─────────────────────────────────
+
+  private ensureKioskCode() {
+    const d = this.vault.data
+    if (d && !d.kioskCode) {
+      d.kioskCode = String(randomInt(100000, 1000000))
+      this.vault.saveNow()
+    }
+  }
+
+  newKioskCode() {
+    this.d.kioskCode = String(randomInt(100000, 1000000))
+    this.vault.saveNow()
+  }
+
+  setKioskOnly(on: boolean) {
+    this.d.kioskOnly = on
+    this.vault.saveNow()
+  }
+
+  /** For the kiosk app: a salted hash of the exit code, so it can let an invigilator out even if the centre goes down. */
+  kioskInfo() {
+    const d = this.d
+    this.ensureKioskCode()
+    const salt = randomBytes(12).toString('hex')
+    return { school: d.school.name, salt, hash: createHash('sha256').update(`${salt}:${d.kioskCode}`).digest('hex') }
+  }
+
+  checkKioskCode(code: string) {
+    return !!this.vault.data?.kioskCode && String(code ?? '').trim() === this.vault.data.kioskCode
   }
 
   lock() {
@@ -167,8 +213,9 @@ export class Centre {
 
   // ── Students on lab PCs ──────────────────────────────────
 
-  studentLogin(login: string, pin: string) {
+  studentLogin(login: string, pin: string, kiosk = false) {
     const d = this.d
+    if (d.kioskOnly && !kiosk) throw new Problem('Use the Schola Exam Kiosk app on this computer. Ask your invigilator.', 403)
     const id = String(login ?? '').trim().toLowerCase()
     const s = Object.values(d.students).find((x) => x.examNo === id || (x.regNumber && x.regNumber.toLowerCase() === id))
     if (!s || s.pin !== String(pin ?? '').trim()) throw new Problem('Check your exam number and PIN.', 401)
@@ -176,6 +223,7 @@ export class Centre {
     for (const [t, sid] of this.sessions) if (sid === s.id) this.sessions.delete(t)
     const token = randomBytes(24).toString('base64url')
     this.sessions.set(token, s.id)
+    this.clients.set(s.id, kiosk ? 'kiosk' : 'browser')
     return { token, student: this.studentInfo(s) }
   }
 
@@ -228,8 +276,10 @@ export class Centre {
       if (!d.open[e.id]) throw new Problem('This exam is not open yet. Wait for your invigilator.', 403)
       a = { id: randomUUID(), examId: e.id, studentId: s.id, status: 'writing', startedAt: this.now(), submittedAt: null, answers: {}, focusLosses: 0, extraMin: 0, autoSubmitted: false, score: null, sync: null }
       d.attempts[a.id] = a
-      this.vault.saveNow()
     }
+    // Moving PCs can change this (e.g. from a browser to the kiosk app).
+    a.client = this.clients.get(s.id) ?? 'browser'
+    this.vault.saveNow()
     return this.view(a)
   }
 
@@ -358,6 +408,9 @@ export class Centre {
       packageAt: d.packageAt,
       lastSyncAt: d.lastSyncAt,
       lastSyncError: d.lastSyncError,
+      kioskCode: d.kioskCode ?? null,
+      kioskOnly: !!d.kioskOnly,
+      ...this.labStats(),
       exams: Object.values(d.exams).map((e) => {
         const mine = attempts.filter((a) => a.examId === e.id)
         const students = Object.values(d.students).filter((s) => s.classId === e.class.id).length
@@ -395,6 +448,7 @@ export class Centre {
             score: a.score,
             total: e?.totalScore ?? null,
             autoSubmitted: a.autoSubmitted,
+            client: a.client ?? 'browser',
             sync: a.sync,
           }
         }),
@@ -413,6 +467,58 @@ export class Centre {
         .filter((s) => classIds.includes(s.classId ?? ''))
         .sort((a, b) => className(a.classId).localeCompare(className(b.classId)) || a.fullname.localeCompare(b.fullname))
         .map((s) => ({ name: s.fullname, className: className(s.classId), examNo: s.examNo, pin: s.pin, regNumber: s.regNumber })),
+    }
+  }
+
+  // ── Lab PCs and heartbeat ────────────────────────────────
+
+  /** Called on every request from a lab PC. */
+  seen(ip: string, kiosk: boolean) {
+    if (!ip || ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1') return
+    const prev = this.labPcs.get(ip)
+    this.labPcs.set(ip, { kiosk: kiosk || (!!prev?.kiosk && Date.now() - prev.at < LAB_PC_WINDOW_MS), at: Date.now() })
+  }
+
+  labStats() {
+    const since = Date.now() - LAB_PC_WINDOW_MS
+    let labPcs = 0
+    let kioskPcs = 0
+    for (const [ip, p] of this.labPcs) {
+      if (p.at < since) this.labPcs.delete(ip)
+      else {
+        labPcs++
+        if (p.kiosk) kioskPcs++
+      }
+    }
+    return { labPcs, kioskPcs }
+  }
+
+  /** Tell Schola this centre is alive and how it's doing (shown to the school and to Schola). */
+  async heartbeat() {
+    if (this.state !== 'ready') return
+    const d = this.d
+    const o = this.overview()
+    const status = {
+      state: 'ready',
+      exams: o.exams.length,
+      openExams: o.exams.filter((e) => e.open).length,
+      students: Object.keys(d.students).length,
+      writing: o.attempts.filter((a) => a.status === 'writing').length,
+      submitted: o.attempts.filter((a) => a.status === 'submitted').length,
+      unsynced: o.pending,
+      kioskOnly: !!d.kioskOnly,
+      ...this.labStats(),
+    }
+    try {
+      const r = await cloud.heartbeat(d.serverUrl, d.centreKey, { ...about(), status })
+      this.learnClock(r.serverTime)
+      if (d.lastSyncError?.startsWith('Schola')) d.lastSyncError = null
+    } catch (e) {
+      // Offline is normal. Being removed or switched off is worth showing the invigilator.
+      if (e instanceof CloudError && (e.status === 401 || e.status === 403)) {
+        d.lastSyncError = e.message.startsWith('Schola') ? e.message : `Schola: ${e.message}`
+        this.vault.save()
+      }
     }
   }
 

@@ -16,6 +16,10 @@ interface Overview {
   packageAt: number | null
   lastSyncAt: number | null
   lastSyncError: string | null
+  kioskCode: string | null
+  kioskOnly: boolean
+  labPcs: number
+  kioskPcs: number
   exams: { id: string; title: string; subject: string; className: string; minutes: number | null; questions: number; open: boolean; students: number; writing: number; submitted: number; writtenOnline: number }[]
   attempts: {
     id: string
@@ -31,6 +35,7 @@ interface Overview {
     score: number | null
     total: number | null
     autoSubmitted: boolean
+    client: 'kiosk' | 'browser'
     sync: { status: 'synced' | 'duplicate' | 'failed'; message?: string; at: number } | null
   }[]
   pending: number
@@ -390,9 +395,28 @@ function Live({ c, act }: { c: Overview; act: Act }) {
   const rows = c.attempts.filter((a) => filter === 'all' || a.status === 'writing')
   return (
     <div className="stack">
+      <div className="card row">
+        <div className="grow">
+          <strong>Lab exit code: </strong>
+          <span className="mono" style={{ fontSize: 22, fontWeight: 800, letterSpacing: 2 }}>
+            {c.kioskCode ?? '…'}
+          </span>
+          <div className="muted small">To close the Schola Exam Kiosk app on a lab PC, press Ctrl + Shift + F12 there and type this code. Don&apos;t show it to students.</div>
+        </div>
+        <button className="btn ghost" onClick={() => void act(() => admin('/kiosk/code', { method: 'POST' }), 'New exit code made')}>
+          New code
+        </button>
+        <label className="row" style={{ flexDirection: 'row', fontWeight: 600 }}>
+          <input type="checkbox" checked={c.kioskOnly} onChange={(e) => void act(() => admin('/kiosk/only', { body: { on: e.target.checked } }))} />
+          Kiosk app only (no browsers)
+        </label>
+      </div>
       <div className="row">
         <p className="muted grow" style={{ margin: 0 }}>
-          Updates every few seconds. A student whose PC fails can sign in on another one and carry on.
+          <strong>
+            {c.labPcs} lab PC{c.labPcs === 1 ? '' : 's'} connected
+          </strong>
+          {c.labPcs > 0 && ` (${c.kioskPcs} on the kiosk app)`}. Updates every few seconds. A student whose PC fails can sign in on another one and carry on.
         </p>
         <select value={filter} onChange={(e) => setFilter(e.target.value as 'writing' | 'all')}>
           <option value="writing">Writing now</option>
@@ -420,7 +444,9 @@ function Live({ c, act }: { c: Overview; act: Act }) {
                 <tr key={a.id}>
                   <td>
                     <strong>{a.student}</strong>
-                    <div className="muted small">No. {a.examNo}</div>
+                    <div className="muted small">
+                      No. {a.examNo} · {a.client === 'kiosk' ? 'Kiosk app' : <span style={{ color: 'var(--amber)' }}>Browser</span>}
+                    </div>
                   </td>
                   <td>{a.exam}</td>
                   <td>

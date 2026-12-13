@@ -29,7 +29,7 @@ async function call<T>(serverUrl: string, path: string, init: { method?: string;
 }
 
 export const cloud = {
-  register: (serverUrl: string, body: { email: string; password: string; name: string }) =>
+  register: (serverUrl: string, body: { email: string; password: string; name: string; version: string; hostName: string }) =>
     call<{ key: string; centre: { id: string; name: string }; school: { name: string; logo: string | null }; serverTime: string }>(serverUrl, '/exam-centre/register', { body }),
   me: (serverUrl: string, key: string) => call<{ serverTime: string; school: { name: string; logo: string | null } }>(serverUrl, '/exam-centre/me', { key }),
   exams: (serverUrl: string, key: string) =>
@@ -54,6 +54,8 @@ export const cloud = {
       students: { id: string; fullname: string; regNumber: string | null; classId: string | null; gender: string | null }[]
       done: { examId: string; studentId: string }[]
     }>(serverUrl, '/exam-centre/package', { key, body: { examIds } }),
+  heartbeat: (serverUrl: string, key: string, body: { version: string; hostName: string; status: unknown }) =>
+    call<{ ok: boolean; serverTime: string }>(serverUrl, '/exam-centre/heartbeat', { key, body }),
   results: (serverUrl: string, key: string, attempts: unknown[]) =>
     call<{ results: { attemptId: string; status: 'synced' | 'duplicate' | 'failed'; message?: string; score?: number | null }[] }>(serverUrl, '/exam-centre/results', {
       key,

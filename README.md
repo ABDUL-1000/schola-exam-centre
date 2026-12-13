@@ -40,6 +40,18 @@ Schola side: `edumasterBackend/src/api/v1/services/exam-centre/` and routes `/ex
 
 Not offline: exams with file-upload questions (they need the internet).
 
+## Kiosk app (lab PCs)
+
+Lab PCs can use a browser, or the **Schola Exam Kiosk** app (`../schola-exam-kiosk`), which
+locks the PC to the exam page. The Live tab shows the **exit code** invigilators type on a lab
+PC (Ctrl+Shift+F12) to close the kiosk, a "New code" button, and **Kiosk app only**: when
+ticked, students can't sign in from a plain browser. Each student row says which they used.
+
+- `GET /api/kiosk`: the school name and a salted hash of the exit code, so a kiosk can still let
+  an invigilator out if the centre goes down.
+- `POST /api/kiosk/exit {code}`: checks the exit code (same lock-out as wrong PINs).
+- The kiosk adds `ScholaKiosk/` to its browser id; that's how sign-in tells the two apart.
+
 ## Develop
 
 ```bash

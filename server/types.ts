@@ -60,6 +60,8 @@ export interface Attempt {
   focusLosses: number
   extraMin: number
   autoSubmitted: boolean
+  /** Where the student wrote: the Schola Exam Kiosk app or a plain browser. */
+  client?: 'kiosk' | 'browser'
   score: number | null
   sync: { status: 'synced' | 'duplicate' | 'failed'; message?: string; at: number } | null
 }
@@ -82,4 +84,8 @@ export interface CentreData {
   attempts: Record<string, Attempt>
   lastSyncAt: number | null
   lastSyncError: string | null
+  /** The code an invigilator types to close the kiosk app on a lab PC. */
+  kioskCode?: string
+  /** Only the kiosk app may sign in (no plain browsers). */
+  kioskOnly?: boolean
 }

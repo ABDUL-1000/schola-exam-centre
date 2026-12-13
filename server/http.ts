@@ -59,6 +59,35 @@ export function makeApp(centre: Centre, opts: { uiDir: string; adminSecret: stri
     }
   const student = (req: Request) => centre.studentFor(req.get('x-session') ?? undefined)
 
+  // Count lab PCs talking to the centre (and which use the kiosk app) for the dashboards.
+  app.use('/api', (req, _res, next) => {
+    centre.seen(req.socket.remoteAddress ?? '', /ScholaKiosk\//.test(req.get('user-agent') ?? ''))
+    next()
+  })
+
+  // The kiosk app's own pages (setup, exit) ask these from another origin.
+  const openToKiosk = (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Access-Control-Allow-Origin', '*')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+    next()
+  }
+  app.options(['/api/hello', '/api/kiosk', '/api/kiosk/exit'], openToKiosk, (_req, res) => void res.sendStatus(204))
+  app.use(['/api/hello', '/api/kiosk', '/api/kiosk/exit'], openToKiosk)
+  app.get('/api/kiosk', run(() => centre.kioskInfo()))
+  app.post(
+    '/api/kiosk/exit',
+    run((req) => {
+      const ip = req.socket.remoteAddress ?? ''
+      guard(ip)
+      if (!centre.checkKioskCode(req.body?.code)) {
+        failed(ip)
+        throw new Problem('Wrong exit code.', 401)
+      }
+      return { ok: true }
+    }),
+  )
+
   // ── Student API ──────────────────────────────────────────
   app.get('/api/hello', run(() => ({ ready: centre.state === 'ready', school: centre.state === 'ready' ? centre.overview().school.name : null })))
   app.post(
@@ -67,7 +96,7 @@ export function makeApp(centre: Centre, opts: { uiDir: string; adminSecret: stri
       const ip = req.socket.remoteAddress ?? ''
       guard(ip)
       try {
-        return centre.studentLogin(req.body?.login, req.body?.pin)
+        return centre.studentLogin(req.body?.login, req.body?.pin, /ScholaKiosk\//.test(req.get('user-agent') ?? ''))
       } catch (e) {
         if (e instanceof Problem && e.status === 401) failed(ip)
         throw e
@@ -110,6 +139,8 @@ export function makeApp(centre: Centre, opts: { uiDir: string; adminSecret: stri
   admin.post('/exams/:id/open', run((req) => centre.setOpen(String(req.params.id), !!req.body?.open)))
   admin.delete('/exams/:id', run((req) => centre.removeExam(String(req.params.id))))
   admin.post('/attempts/:id/time', run((req) => centre.addTime(String(req.params.id), Number(req.body?.minutes) || 0)))
+  admin.post('/kiosk/code', run(() => centre.newKioskCode()))
+  admin.post('/kiosk/only', run((req) => centre.setKioskOnly(!!req.body?.on)))
   admin.get('/slips', run((req) => centre.slips(typeof req.query.examId === 'string' ? req.query.examId : undefined)))
   admin.post('/sync', run(() => centre.sync()))
   app.use('/admin/api', admin)

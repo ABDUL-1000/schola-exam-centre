@@ -14,13 +14,18 @@ export async function boot(opts: { dataDir: string; uiDir: string; port?: number
   // Submit students whose time ran out, even if their PC went off.
   const sweep = setInterval(() => centre.sweep(), 5_000)
   // Try to upload every 2 minutes; quietly fails while offline.
+  // Also tell Schola the centre is alive (the school and Schola see it on their dashboards).
   const auto = setInterval(() => {
-    if (centre.state === 'ready' && centre.overview().pending > 0) void centre.sync().catch(() => undefined)
+    if (centre.state !== 'ready') return
+    void centre.heartbeat()
+    if (centre.overview().pending > 0) void centre.sync().catch(() => undefined)
   }, 120_000)
+  const first = setTimeout(() => void centre.heartbeat(), 15_000)
 
   const stop = () => {
     clearInterval(sweep)
     clearInterval(auto)
+    clearTimeout(first)
     if (centre.vault.unlocked) centre.vault.flush()
     l.server.close()
   }
