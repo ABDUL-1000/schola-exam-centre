@@ -1,0 +1,55 @@
+{
+  "name": "schola-exam-centre",
+  "productName": "Schola Exam Centre",
+  "version": "0.1.0",
+  "description": "Offline CBT on the school network, synced to Schola when online.",
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "build:ui": "vite build",
+    "build:main": "node scripts/build-main.mjs",
+    "build": "npm run build:ui && npm run build:main",
+    "typecheck": "tsc --noEmit",
+    "start": "npm run build && electron .",
+    "serve": "npm run build && node dist/standalone.js",
+    "dist": "npm run build && electron-builder --win"
+  },
+  "build": {
+    "appId": "ng.schola.examcentre",
+    "productName": "Schola Exam Centre",
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}
