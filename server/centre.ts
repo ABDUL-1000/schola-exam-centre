@@ -3,6 +3,7 @@ import { hostname } from 'node:os'
 import { CloudError, cloud } from './cloud'
 import type { Answer, Attempt, CentreData, PkgExam, Student } from './types'
 import { Vault, WrongPin } from './vault'
+import { shuffleQuestions } from './shuffle'
 
 export const DEFAULT_SERVER = 'https://api.schola.com.ng/api/v1'
 /** Grace after the timer runs out before the centre submits for the student. */
@@ -10,6 +11,9 @@ const GRACE_MS = 15_000
 const UPLOAD_BATCH = 200
 /** A lab PC counts as online if it talked to the centre in the last few minutes. */
 const LAB_PC_WINDOW_MS = 5 * 60_000
+/** Pictures bigger than this are skipped (a diagram is rarely over 1 MB). */
+const MEDIA_MAX_BYTES = 15 * 1024 * 1024
+const mediaName = (url: string) => createHash('sha256').update(url).digest('hex').slice(0, 32)
 declare const __APP_VERSION__: string
 export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'
 const about = () => ({ version: APP_VERSION, hostName: hostname().slice(0, 100) })
@@ -34,7 +38,18 @@ export interface StudentExamView {
     className: string
     allocatedTime: number | null
     sections: PkgExam['sections']
-    questions: { id: string; sectionId: string; text: string; questionType: string; answerFormat: string; allocatedScore: number; parentQuestionId: string | null; options: { id: string; text: string }[] }[]
+    questions: {
+      id: string
+      sectionId: string
+      text: string
+      questionType: string
+      answerFormat: string
+      allocatedScore: number
+      parentQuestionId: string | null
+      options: { id: string; text: string; image: string | null }[]
+      /** Pictures served by the centre (`/api/media/<name>`); the page adds its sign-in. */
+      attachments: { name: string; src: string | null; image: boolean }[]
+    }[]
   }
   answers: Record<string, Answer>
   remainingSec: number | null
@@ -176,14 +191,69 @@ export class Centre {
     for (const e of p.exams) d.exams[e.id] = e
     for (const s of p.students) {
       const old = d.students[s.id]
-      d.students[s.id] = { ...s, examNo: old?.examNo ?? String(d.nextExamNo++), pin: old?.pin ?? String(randomInt(10000, 100000)) }
+      // Job applicants already have their exam number and PIN by email; pupils get them here.
+      d.students[s.id] = s.examNo && s.pin
+        ? { ...s, examNo: s.examNo, pin: s.pin }
+        : { ...s, examNo: old?.examNo ?? String(d.nextExamNo++), pin: old?.pin ?? String(randomInt(10000, 100000)) }
     }
     const done = new Set(d.done)
     for (const x of p.done) done.add(`${x.examId}:${x.studentId}`)
+    // A retake allowed on Schola: set aside the old attempt (already on Schola) so they can write again.
+    let retakes = 0
+    for (const r of p.retakes ?? []) {
+      done.delete(`${r.examId}:${r.studentId}`)
+      for (const [id, a] of Object.entries(d.attempts)) {
+        if (a.examId === r.examId && a.studentId === r.studentId && a.status === 'submitted' && a.sync && a.sync.status !== 'failed') {
+          delete d.attempts[id]
+          retakes++
+        }
+      }
+    }
     d.done = [...done]
     d.packageAt = Date.now()
     this.vault.saveNow()
-    return { exams: p.exams.length, students: p.students.length }
+    const media = await this.fetchMedia(p.exams)
+    return { exams: p.exams.length, students: p.students.length, retakes, pictures: media.saved, picturesFailed: media.failed }
+  }
+
+  /** Download the exams' pictures, so they show with no internet. Kept encrypted like everything else. */
+  private async fetchMedia(exams: PkgExam[]) {
+    const d = this.d
+    d.media ??= {}
+    const urls = new Set<string>()
+    for (const e of exams)
+      for (const q of e.questions) {
+        for (const a of q.attachments ?? []) if (a.fileUrl) urls.add(a.fileUrl)
+        for (const o of q.options) if (o.imageUrl) urls.add(o.imageUrl)
+      }
+    let saved = 0
+    let failed = 0
+    for (const url of urls) {
+      const name = mediaName(url)
+      if (d.media[url] && this.vault.hasBlob(name)) continue
+      try {
+        if (!/^https?:\/\//i.test(url)) throw new Error('not a web address')
+        const res = await fetch(url, { signal: AbortSignal.timeout(60_000) })
+        if (!res.ok) throw new Error(String(res.status))
+        const buf = Buffer.from(await res.arrayBuffer())
+        if (buf.length > MEDIA_MAX_BYTES) throw new Error('too big')
+        this.vault.putBlob(name, buf)
+        d.media[url] = { name, mime: res.headers.get('content-type')?.split(';')[0] || 'application/octet-stream' }
+        saved++
+      } catch {
+        failed++
+      }
+    }
+    this.vault.saveNow()
+    return { saved, failed }
+  }
+
+  /** A downloaded picture, for a signed-in student. */
+  media(name: string) {
+    const entry = Object.values(this.d.media ?? {}).find((m) => m.name === name)
+    const data = entry ? this.vault.getBlob(name) : null
+    if (!entry || !data) throw new Problem('Picture not found', 404)
+    return { mime: entry.mime, data }
   }
 
   removeExam(examId: string) {
@@ -217,7 +287,7 @@ export class Centre {
     const d = this.d
     if (d.kioskOnly && !kiosk) throw new Problem('Use the Schola Exam Kiosk app on this computer. Ask your invigilator.', 403)
     const id = String(login ?? '').trim().toLowerCase()
-    const s = Object.values(d.students).find((x) => x.examNo === id || (x.regNumber && x.regNumber.toLowerCase() === id))
+    const s = Object.values(d.students).find((x) => x.examNo.toLowerCase() === id || (x.regNumber && x.regNumber.toLowerCase() === id))
     if (!s || s.pin !== String(pin ?? '').trim()) throw new Problem('Check your exam number and PIN.', 401)
     // One computer at a time: signing in again (e.g. after a PC crash) moves the student.
     for (const [t, sid] of this.sessions) if (sid === s.id) this.sessions.delete(t)
@@ -242,7 +312,7 @@ export class Centre {
   examsFor(s: Student) {
     const d = this.d
     return Object.values(d.exams)
-      .filter((e) => e.class.id === s.classId)
+      .filter((e) => e.class.id === s.classId && this.mayWrite(e, s))
       .map((e) => {
         const a = Object.values(d.attempts).find((x) => x.examId === e.id && x.studentId === s.id)
         const writtenOnline = d.done.includes(`${e.id}:${s.id}`)
@@ -260,6 +330,11 @@ export class Centre {
       })
   }
 
+  /** A closed exam brought back for make-ups/retakes is only for those students. */
+  private mayWrite(e: PkgExam, s: Student) {
+    return !e.onlyStudents || e.onlyStudents.includes(s.id)
+  }
+
   private deadline(a: Attempt) {
     const e = this.d.exams[a.examId]
     return e?.allocatedTime ? a.startedAt + (e.allocatedTime + a.extraMin) * 60_000 : null
@@ -269,7 +344,7 @@ export class Centre {
   start(s: Student, examId: string): StudentExamView {
     const d = this.d
     const e = d.exams[examId]
-    if (!e || e.class.id !== s.classId) throw new Problem('Exam not found', 404)
+    if (!e || e.class.id !== s.classId || !this.mayWrite(e, s)) throw new Problem('Exam not found', 404)
     if (d.done.includes(`${e.id}:${s.id}`)) throw new Problem('You already wrote this exam.', 409)
     let a = Object.values(d.attempts).find((x) => x.examId === e.id && x.studentId === s.id)
     if (a?.status === 'submitted') throw new Problem('You already submitted this exam.', 409)
@@ -298,7 +373,7 @@ export class Centre {
         allocatedTime: e.allocatedTime,
         sections: e.sections,
         // Never the answers.
-        questions: e.questions.map((q) => ({
+        questions: this.ordered(e, a.studentId).map((q) => ({
           id: q.id,
           sectionId: q.sectionId,
           text: q.text,
@@ -306,13 +381,35 @@ export class Centre {
           answerFormat: q.answerFormat,
           allocatedScore: q.allocatedScore,
           parentQuestionId: q.parentQuestionId,
-          options: q.options.map((o) => ({ id: o.id, text: o.text })),
+          options: q.options.map((o) => ({ id: o.id, text: o.text, image: o.imageUrl ? this.mediaSrc(o.imageUrl) : null })),
+          attachments: (q.attachments ?? []).map((x) => ({
+            name: x.fileName,
+            src: this.mediaSrc(x.fileUrl),
+            image: (x.mimeType ?? '').startsWith('image/') || /\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(x.fileUrl),
+          })),
         })),
       },
       answers: a.answers,
       remainingSec: end ? Math.max(0, Math.floor((end - this.now()) / 1000)) : null,
       status: a.status,
     }
+  }
+
+  private mediaSrc(url: string) {
+    const m = this.d.media?.[url]
+    return m ? `/api/media/${m.name}` : null
+  }
+
+  /**
+   * This student's order: the same every time they open it (same seed as Schola uses
+   * online). Questions are shuffled within their section; a passage keeps its questions.
+   */
+  private ordered(e: PkgExam, studentId: string) {
+    if (!e.shuffleQuestions && !e.shuffleOptions) return e.questions
+    const mix = { questions: !!e.shuffleQuestions, options: !!e.shuffleOptions }
+    const bySection = new Map<string, PkgExam['questions']>()
+    for (const q of e.questions) bySection.set(q.sectionId, [...(bySection.get(q.sectionId) ?? []), q])
+    return [...bySection.entries()].flatMap(([sectionId, qs]) => shuffleQuestions(qs, `${e.id}:${studentId}:${sectionId}`, mix))
   }
 
   private attemptOf(s: Student, attemptId: string) {
@@ -413,7 +510,7 @@ export class Centre {
       ...this.labStats(),
       exams: Object.values(d.exams).map((e) => {
         const mine = attempts.filter((a) => a.examId === e.id)
-        const students = Object.values(d.students).filter((s) => s.classId === e.class.id).length
+        const students = e.onlyStudents ? e.onlyStudents.length : Object.values(d.students).filter((s) => s.classId === e.class.id).length
         return {
           id: e.id,
           title: e.title,
@@ -422,6 +519,7 @@ export class Centre {
           minutes: e.allocatedTime,
           questions: e.questions.filter((q) => q.questionType !== 'PASSAGE').length,
           open: !!d.open[e.id],
+          makeupOnly: !!e.onlyStudents,
           students,
           writing: mine.filter((a) => a.status === 'writing').length,
           submitted: mine.filter((a) => a.status === 'submitted').length,
@@ -464,7 +562,7 @@ export class Centre {
     return {
       school: d.school.name,
       students: Object.values(d.students)
-        .filter((s) => classIds.includes(s.classId ?? ''))
+        .filter((s) => classIds.includes(s.classId ?? '') && (!examId || !d.exams[examId]?.onlyStudents || d.exams[examId].onlyStudents.includes(s.id)))
         .sort((a, b) => className(a.classId).localeCompare(className(b.classId)) || a.fullname.localeCompare(b.fullname))
         .map((s) => ({ name: s.fullname, className: className(s.classId), examNo: s.examNo, pin: s.pin, regNumber: s.regNumber })),
     }
@@ -546,6 +644,7 @@ export class Centre {
           batch.map((a) => ({
             attemptId: a.id,
             examId: a.examId,
+            kind: d.exams[a.examId]?.kind,
             studentId: a.studentId,
             startedAt: new Date(a.startedAt).toISOString(),
             submittedAt: new Date(a.submittedAt ?? a.startedAt).toISOString(),

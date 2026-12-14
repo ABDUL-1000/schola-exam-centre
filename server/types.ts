@@ -5,6 +5,8 @@ export interface PkgOption {
   text: string
   orderIndex: number
   isCorrect: boolean
+  /** A picture for the option (kept in the vault, see CentreData.media). */
+  imageUrl?: string | null
 }
 export interface PkgQuestion {
   id: string
@@ -16,6 +18,8 @@ export interface PkgQuestion {
   orderIndex: number
   parentQuestionId: string | null
   options: PkgOption[]
+  /** Diagrams and pictures for the question. */
+  attachments?: { id: string; fileUrl: string; fileName: string; mimeType: string | null }[]
 }
 export interface PkgExam {
   id: string
@@ -27,6 +31,13 @@ export interface PkgExam {
   totalScore: number
   publishResults: boolean
   objectiveOnly: boolean
+  /** RECRUITMENT: a job applicants' test (results go to recruitment). */
+  kind?: string
+  /** Each student gets their own order of questions (within a section) / options. */
+  shuffleQuestions?: boolean
+  shuffleOptions?: boolean
+  /** A closed exam brought back for make-ups and retakes: only these students may write it. */
+  onlyStudents?: string[] | null
   class: { id: string; name: string }
   subject: { id: string; name: string }
   sections: { id: string; title: string; instructions: string | null; type: string; orderIndex: number }[]
@@ -38,9 +49,11 @@ export interface Student {
   regNumber: string | null
   classId: string | null
   gender: string | null
-  /** Short number for exam day (on the PIN slip). */
+  /** Short number for exam day (on the PIN slip). Job applicants: their access code. */
   examNo: string
   pin: string
+  /** CANDIDATE: a job applicant (signs in with the details in their invitation email). */
+  kind?: string
 }
 export interface Answer {
   /** Chosen option id. */
@@ -82,6 +95,8 @@ export interface CentreData {
   /** "examId:studentId" already written online (can't write again here). */
   done: string[]
   attempts: Record<string, Attempt>
+  /** Pictures downloaded for offline use: Schola URL → file in the vault's media folder. */
+  media?: Record<string, { name: string; mime: string }>
   lastSyncAt: number | null
   lastSyncError: string | null
   /** The code an invigilator types to close the kiosk app on a lab PC. */

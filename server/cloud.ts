@@ -51,8 +51,11 @@ export const cloud = {
       serverTime: string
       school: { name: string; logo: string | null }
       exams: PkgExam[]
-      students: { id: string; fullname: string; regNumber: string | null; classId: string | null; gender: string | null }[]
+      /** Job applicants come with the exam number and PIN from their invitation email. */
+      students: { id: string; fullname: string; regNumber: string | null; classId: string | null; gender: string | null; kind?: string; examNo?: string; pin?: string }[]
       done: { examId: string; studentId: string }[]
+      /** Retakes allowed on Schola: the old attempt here is set aside so they can write again. */
+      retakes?: { examId: string; studentId: string }[]
     }>(serverUrl, '/exam-centre/package', { key, body: { examIds } }),
   heartbeat: (serverUrl: string, key: string, body: { version: string; hostName: string; status: unknown }) =>
     call<{ ok: boolean; serverTime: string }>(serverUrl, '/exam-centre/heartbeat', { key, body }),

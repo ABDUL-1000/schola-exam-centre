@@ -1,7 +1,7 @@
 {
   "name": "schola-exam-centre",
   "productName": "Schola Exam Centre",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Offline CBT on the school network, synced to Schola when online.",
   "private": true,
   "main": "dist/main.js",
@@ -22,18 +22,24 @@
       "package.json"
     ],
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "build"
     },
     "win": {
       "target": [
         "nsis"
-      ]
+      ],
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "artifactName": "schola-exam-centre-setup-${version}.${ext}"
+      "createDesktopShortcut": "always",
+      "artifactName": "schola-exam-centre-setup-${version}.${ext}",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Schola Exam Centre",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
     },
     "publish": [
       {
@@ -44,7 +50,8 @@
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
-    "express": "^5.3.0"
+    "express": "^5.3.0",
+    "katex": "^0.19.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

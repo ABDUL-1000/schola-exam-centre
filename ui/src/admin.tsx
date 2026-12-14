@@ -20,7 +20,7 @@ interface Overview {
   kioskOnly: boolean
   labPcs: number
   kioskPcs: number
-  exams: { id: string; title: string; subject: string; className: string; minutes: number | null; questions: number; open: boolean; students: number; writing: number; submitted: number; writtenOnline: number }[]
+  exams: { id: string; title: string; subject: string; className: string; minutes: number | null; questions: number; open: boolean; makeupOnly?: boolean; students: number; writing: number; submitted: number; writtenOnline: number }[]
   attempts: {
     id: string
     student: string
@@ -179,11 +179,11 @@ function Dashboard({ s, reload }: { s: State; reload: () => void }) {
   const [tab, setTab] = useState<Tab>('exams')
   const [msg, setMsg] = useState<{ tone: 'green' | 'red'; text: string } | null>(null)
   const writing = c.attempts.filter((a) => a.status === 'writing').length
-  const act = async (fn: () => Promise<unknown>, ok?: string) => {
+  const act = async (fn: () => Promise<unknown>, ok?: string | ((r: any) => string)) => {
     setMsg(null)
     try {
-      await fn()
-      if (ok) setMsg({ tone: 'green', text: ok })
+      const r = await fn()
+      if (ok) setMsg({ tone: 'green', text: typeof ok === 'function' ? ok(r) : ok })
     } catch (e) {
       setMsg({ tone: 'red', text: (e as Error).message })
     }
@@ -249,7 +249,7 @@ function Dashboard({ s, reload }: { s: State; reload: () => void }) {
   )
 }
 
-type Act = (fn: () => Promise<unknown>, ok?: string) => Promise<void>
+type Act = (fn: () => Promise<unknown>, ok?: string | ((r: any) => string)) => Promise<void>
 
 function Exams({ c, act }: { c: Overview; act: Act }) {
   const [picking, setPicking] = useState(false)
@@ -273,7 +273,8 @@ function Exams({ c, act }: { c: Overview; act: Act }) {
             </div>
             <div className="small" style={{ marginTop: 4 }}>
               {e.writing > 0 && <span className="badge amber">{e.writing} writing</span>} {e.submitted > 0 && <span className="badge green">{e.submitted} submitted</span>}{' '}
-              {e.writtenOnline > 0 && <span className="badge grey">{e.writtenOnline} wrote online</span>}
+              {e.writtenOnline > 0 && <span className="badge grey">{e.writtenOnline} wrote online</span>}{' '}
+              {e.makeupOnly && <span className="badge amber">Make-up / retake only</span>}
             </div>
           </div>
           {e.open ? <span className="badge green">Open</span> : <span className="badge grey">Closed</span>}
@@ -301,6 +302,8 @@ interface CloudExam {
   alreadyWritten: number
   supported: boolean
   downloaded: boolean
+  /** A closed exam with make-ups or retakes still to write. */
+  makeupOnly?: boolean
 }
 
 function Picker({ onClose, act }: { onClose: () => void; act: Act }) {
@@ -317,10 +320,16 @@ function Picker({ onClose, act }: { onClose: () => void; act: Act }) {
   const go = async () => {
     setBusy(true)
     await act(async () => {
-      const r = await admin<{ exams: number; students: number }>('/download', { body: { examIds: [...picked] } })
+      const r = await admin<{ exams: number; students: number; retakes?: number; picturesFailed?: number }>('/download', { body: { examIds: [...picked] } })
       onClose()
       return r
-    }, 'Exams downloaded. Print the PIN slips for any new students.')
+    }, (r: { retakes?: number; picturesFailed?: number }) =>
+      [
+        'Exams downloaded. Print the PIN slips for any new students.',
+        r.retakes ? `${r.retakes} retake${r.retakes === 1 ? '' : 's'} ready to write again.` : '',
+        r.picturesFailed ? `${r.picturesFailed} picture${r.picturesFailed === 1 ? '' : 's'} could not be downloaded. Check the internet and download again.` : '',
+      ].filter(Boolean).join(' '),
+    )
     setBusy(false)
   }
   return (
@@ -356,6 +365,7 @@ function Picker({ onClose, act }: { onClose: () => void; act: Act }) {
                       {e.subject.name}
                       {!e.supported ? ' · has file-upload questions (online only)' : ''}
                       {e.alreadyWritten ? ` · ${e.alreadyWritten} already wrote online` : ''}
+                      {e.makeupOnly ? ' · closed: make-ups and retakes only' : ''}
                     </div>
                   </td>
                   <td>{e.class.name}</td>

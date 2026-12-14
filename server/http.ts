@@ -114,6 +114,16 @@ export function makeApp(centre: Centre, opts: { uiDir: string; adminSecret: stri
   app.get('/api/attempts/:id', run((req) => centre.status(student(req), String(req.params.id))))
   app.put('/api/attempts/:id/answers', run((req) => centre.saveAnswers(student(req), String(req.params.id), req.body?.answers)))
   app.post('/api/attempts/:id/away', run((req) => centre.focusLost(student(req), String(req.params.id))))
+  // Pictures in questions. An <img> can't send headers, so the sign-in comes in the address.
+  app.get('/api/media/:name', (req, res, next) => {
+    try {
+      centre.studentFor(typeof req.query.s === 'string' ? req.query.s : undefined)
+      const m = centre.media(String(req.params.name))
+      res.set('Content-Type', m.mime).set('Cache-Control', 'private, max-age=3600').send(m.data)
+    } catch (e) {
+      next(e)
+    }
+  })
   app.post('/api/attempts/:id/submit', run((req) => centre.submit(student(req), String(req.params.id), req.body?.answers)))
 
   // ── Invigilator API (this computer only) ─────────────────

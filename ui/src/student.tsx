@@ -2,6 +2,7 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { HttpError, call, clock } from './http'
 import './styles.css'
+import { MathText } from './math-text'
 
 /**
  * The exam page lab PCs open in a browser (http://<centre address>). Answers save to the
@@ -25,7 +26,15 @@ interface ExamView {
     subject: string
     className: string
     allocatedTime: number | null
-    questions: { id: string; text: string; questionType: string; allocatedScore: number; parentQuestionId: string | null; options: { id: string; text: string }[] }[]
+    questions: {
+      id: string
+      text: string
+      questionType: string
+      allocatedScore: number
+      parentQuestionId: string | null
+      options: { id: string; text: string; image?: string | null }[]
+      attachments?: { name: string; src: string | null; image: boolean }[]
+    }[]
   }
   answers: Record<string, Answer>
   remainingSec: number | null
@@ -41,6 +50,8 @@ interface Result {
 const SESSION = 'schola-cbt-session'
 const backupKey = (attemptId: string) => `schola-cbt-answers:${attemptId}`
 const session = () => sessionStorage.getItem(SESSION) ?? ''
+/** A picture from the centre (signed in, since an <img> can't send the sign-in header). */
+const mediaUrl = (src: string) => `${src}?s=${encodeURIComponent(session())}`
 const api = <T,>(path: string, init: { method?: string; body?: unknown } = {}) => call<T>(path, { ...init, headers: { 'x-session': session() } })
 
 function App() {
@@ -94,7 +105,7 @@ function Login({ onIn }: { onIn: (token: string) => void }) {
         <div>
           <h1>{school || 'Schola CBT'}</h1>
           <p className="muted" style={{ margin: '4px 0 0' }}>
-            Sign in with the exam number and PIN on your slip.
+            Sign in with the exam number and PIN on your slip or invitation email.
           </p>
         </div>
         {ready === false && <div className="notice amber">The Exam Centre isn&apos;t ready yet. Wait for your invigilator.</div>}
@@ -336,8 +347,17 @@ function Exam({ view, onDone, onLost }: { view: ExamView; onDone: (r: Result) =>
                 {q.allocatedScore} mark{q.allocatedScore === 1 ? '' : 's'}
               </span>
             </div>
-            {q.parentQuestionId && passages[q.parentQuestionId] && <div className="passage">{passages[q.parentQuestionId]}</div>}
-            <div className="qtext">{q.text}</div>
+            {q.parentQuestionId && passages[q.parentQuestionId] && <MathText className="passage" text={passages[q.parentQuestionId]} />}
+            <MathText className="qtext" text={q.text} />
+            {q.attachments?.map((x, i) =>
+              x.src && x.image ? (
+                <img key={i} className="qimg" src={mediaUrl(x.src)} alt={x.name || 'Diagram'} />
+              ) : (
+                <div key={i} className="muted small">
+                  {x.name}: {x.src ? <a href={mediaUrl(x.src)} target="_blank" rel="noreferrer">open</a> : 'not downloaded. Tell your invigilator.'}
+                </div>
+              ),
+            )}
             {q.options.length ? (
               <div className="stack" style={{ gap: 8 }}>
                 {q.options.map((o, i) => {
@@ -345,7 +365,10 @@ function Exam({ view, onDone, onLost }: { view: ExamView; onDone: (r: Result) =>
                   return (
                     <button key={o.id} type="button" className={`option${on ? ' on' : ''}`} onClick={() => set(on ? null : { o: o.id })} aria-pressed={on}>
                       <span className="key">{String.fromCharCode(65 + i)}</span>
-                      <span style={{ paddingTop: 3, whiteSpace: 'pre-wrap' }}>{o.text}</span>
+                      <span style={{ paddingTop: 3, whiteSpace: 'pre-wrap' }}>
+                        <MathText text={o.text} inline />
+                        {o.image && <img className="optimg" src={mediaUrl(o.image)} alt={`Option ${String.fromCharCode(65 + i)}`} />}
+                      </span>
                     </button>
                   )
                 })}

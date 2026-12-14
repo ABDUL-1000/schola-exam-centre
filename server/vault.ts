@@ -94,6 +94,40 @@ export class Vault<T> {
     }
   }
 
+  private get mediaDir() {
+    return join(this.dir, 'media')
+  }
+
+  /** A picture for offline use, encrypted with the same key as the vault. */
+  putBlob(name: string, data: Buffer) {
+    if (!this.key) throw new Error('Vault is locked')
+    mkdirSync(this.mediaDir, { recursive: true })
+    const iv = randomBytes(12)
+    const c = createCipheriv('aes-256-gcm', this.key, iv)
+    const enc = Buffer.concat([c.update(data), c.final()])
+    const file = join(this.mediaDir, name)
+    writeFileSync(`${file}.tmp`, Buffer.concat([iv, c.getAuthTag(), enc]))
+    renameSync(`${file}.tmp`, file)
+  }
+
+  hasBlob(name: string) {
+    return existsSync(join(this.mediaDir, name))
+  }
+
+  getBlob(name: string): Buffer | null {
+    if (!this.key || !/^[a-f0-9]{32}$/.test(name)) return null
+    const file = join(this.mediaDir, name)
+    if (!existsSync(file)) return null
+    const raw = readFileSync(file)
+    try {
+      const d = createDecipheriv('aes-256-gcm', this.key, raw.subarray(0, 12))
+      d.setAuthTag(raw.subarray(12, 28))
+      return Buffer.concat([d.update(raw.subarray(28)), d.final()])
+    } catch {
+      return null
+    }
+  }
+
   saveNow() {
     if (!this.data || !this.key || !this.salt) return
     const iv = randomBytes(12)
